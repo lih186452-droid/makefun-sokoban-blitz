@@ -1,3 +1,4 @@
+# Sokoban push-count solver using a matching heuristic and deadlock pruning.
 import os
 import sys
 import time
