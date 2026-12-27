@@ -24,6 +24,8 @@ LAST_INFO = {}
 
 INF = 1000000
 BIT = [1 << i for i in range(1024)]
+POP = [i.bit_count() for i in range(1024)]
+TRANS = {}
 
 
 def solve_level(R, C, rows, cap_ms=None):
@@ -72,37 +74,49 @@ def solve_level(R, C, rows, cap_ms=None):
     open_all = ((1 << N) - 1) & ~walls
 
     moves = [None] * N
+    _fc = ((1 << N) - 1) // ((1 << C) - 1) if C > 1 else (1 << N) - 1
+    _full = (1 << N) - 1
+    _nf = _full & ~_fc
+    _nl = _full & ~(_fc << (C - 1))
+    _fr = (1 << C) - 1
+    _nsb_n = ~(_fr | (walls << C))
+    _nsb_s = ~((_fr << (N - C)) | (walls >> C))
+    _nsb_w = ~(_fc | ((walls & _nl) << 1))
+    _nsb_e = ~((_fc << (C - 1)) | ((walls & _nf) >> 1))
     # Push distance from every cell to each goal (pull BFS, other boxes ignored).
     dist_cols = []
     reach_all = 0
     for goal in goals:
         d = [INF] * N
         d[goal] = 0
-        queue = [goal]
-        head = 0
-        while head < len(queue):
-            y = queue[head]
-            head += 1
-            dy = d[y] + 1
-            reach_all |= BIT[y]
-            # Predecessors: box at x pushed to y, stand cell 2x-y free.
-            x = y - C
-            if x >= 0 and d[x] == INF and not wall_grid[x] and x - C >= 0 and not wall_grid[x - C]:
-                d[x] = dy; queue.append(x)
-            x = y + C
-            if x < N and d[x] == INF and not wall_grid[x] and x + C < N and not wall_grid[x + C]:
-                d[x] = dy; queue.append(x)
-            if y % C:
-                x = y - 1
-                if d[x] == INF and not wall_grid[x] and x % C and not wall_grid[x - 1]:
-                    d[x] = dy; queue.append(x)
-            if (y + 1) % C:
-                x = y + 1
-                if d[x] == INF and not wall_grid[x] and (x + 1) % C and not wall_grid[x + 1]:
-                    d[x] = dy; queue.append(x)
+        frontier = BIT[goal]
+        visited = frontier
+        dy = 1
+        while True:
+            pred = (((frontier << C) & _nsb_s)
+                    | ((frontier >> C) & _nsb_n)
+                    | (((frontier & _nf) >> 1) & _nsb_w)
+                    | (((frontier & _nl) << 1) & _nsb_e)) & open_all & ~visited
+            if not pred:
+                break
+            q = pred
+            while q:
+                lsb = q & -q
+                d[lsb.bit_length() - 1] = dy
+                q ^= lsb
+            visited |= pred
+            frontier = pred
+            dy += 1
+        reach_all |= visited
         dist_cols.append(d)
     dist_t = list(zip(*dist_cols))
     dead = open_all & ~reach_all
+    dead_grid = bytearray(N)
+    _dq = dead
+    while _dq:
+        _lsb = _dq & -_dq
+        dead_grid[_lsb.bit_length() - 1] = 1
+        _dq ^= _lsb
     if boxes & dead:
         return -1
 
@@ -262,23 +276,54 @@ def solve_level(R, C, rows, cap_ms=None):
             dp = [INF] * size
             dp[0] = 0
             full = size - 1
-            for mask in range(size):
-                cur = dp[mask]
-                if cur >= INF:
-                    continue
-                i = mask.bit_count()
-                if i >= k:
-                    continue
+            trans = TRANS.get(g) if g <= 8 else None
+            if g > 8:
+                for mask in range(size):
+                    cur = dp[mask]
+                    if cur >= INF:
+                        continue
+                    i = POP[mask]
+                    if i >= k:
+                        continue
+                    dt = dist_t[cells[i]]
+                    avail = full & ~mask
+                    while avail:
+                        lsb = avail & -avail
+                        avail ^= lsb
+                        val = cur + dt[lsb.bit_length() - 1]
+                        nmask = mask | lsb
+                        if val < dp[nmask]:
+                            dp[nmask] = val
+                h = dp[full] if k == g else min(dp[mask] for mask in range(size) if POP[mask] == k)
+                if h >= INF:
+                    h = -1
+                hcache[bm] = h
+                return h
+            if trans is None:
+                trans = [[] for _ in range(g)]
+                for mask in range(size):
+                    i = POP[mask]
+                    if i >= g:
+                        continue
+                    lst = []
+                    avail = full & ~mask
+                    while avail:
+                        lsb = avail & -avail
+                        avail ^= lsb
+                        lst.append((mask | lsb, lsb.bit_length() - 1))
+                    trans[i].append((mask, lst))
+                TRANS[g] = trans
+            for i in range(k):
                 dt = dist_t[cells[i]]
-                avail = full & ~mask
-                while avail:
-                    lsb = avail & -avail
-                    avail ^= lsb
-                    val = cur + dt[lsb.bit_length() - 1]
-                    nmask = mask | lsb
-                    if val < dp[nmask]:
-                        dp[nmask] = val
-            h = min(dp[mask] for mask in range(size) if mask.bit_count() == k)
+                for mask, lst in trans[i]:
+                    cur = dp[mask]
+                    if cur >= INF:
+                        continue
+                    for nmask, j in lst:
+                        val = cur + dt[j]
+                        if val < dp[nmask]:
+                            dp[nmask] = val
+            h = dp[full] if k == g else min(dp[mask] for mask in range(size) if POP[mask] == k)
         else:
             # Many boxes/goals: sum of nearest-goal distances stays admissible.
             h = 0
@@ -294,17 +339,17 @@ def solve_level(R, C, rows, cap_ms=None):
         lst = []
         if r > 0 and r + 1 < R:
             dest = cell - C; stand = cell + C
-            if not wall_grid[dest] and not wall_grid[stand] and not (dead >> dest) & 1:
+            if not wall_grid[dest] and not wall_grid[stand] and not dead_grid[dest]:
                 lst.append((dest, BIT[dest], BIT[stand]))
             dest = cell + C; stand = cell - C
-            if not wall_grid[dest] and not wall_grid[stand] and not (dead >> dest) & 1:
+            if not wall_grid[dest] and not wall_grid[stand] and not dead_grid[dest]:
                 lst.append((dest, BIT[dest], BIT[stand]))
         if c > 0 and c + 1 < C:
             dest = cell - 1; stand = cell + 1
-            if not wall_grid[dest] and not wall_grid[stand] and not (dead >> dest) & 1:
+            if not wall_grid[dest] and not wall_grid[stand] and not dead_grid[dest]:
                 lst.append((dest, BIT[dest], BIT[stand]))
             dest = cell + 1; stand = cell - 1
-            if not wall_grid[dest] and not wall_grid[stand] and not (dead >> dest) & 1:
+            if not wall_grid[dest] and not wall_grid[stand] and not dead_grid[dest]:
                 lst.append((dest, BIT[dest], BIT[stand]))
         return tuple(lst)
 
@@ -325,11 +370,11 @@ def solve_level(R, C, rows, cap_ms=None):
     # Deadlock pruning is recursive freeze detection (bit-parallel):
     # a box blocked on both axes by walls or frozen boxes never moves;
     # this subsumes the old 2x2 freeze check.
-    mindist = [min(dt) for dt in dist_t]
+    mindist = list(map(min, dist_t))
     reg0 = region(BIT[player], boxes)
     seen = {(boxes << 10) | player: 0}
     expanded = {}
-    buckets = [[] for _ in range(128)]
+    buckets = [[] for _ in range(h0 + 32)]
     sum_md0 = 0
     _q = boxes
     while _q:
@@ -401,21 +446,27 @@ def solve_level(R, C, rows, cap_ms=None):
                     nbm = bm ^ lsb ^ dbit
                     if not (nbm & not_goal):
                         return ng
-                    fr = 0
-                    while nbm & wall_corner:
-                        bh = wall_h | (((fr & not_last) << 1) | ((fr & not_first) >> 1))
-                        bv = wall_v | ((fr << C) | (fr >> C))
-                        new_fr = nbm & ~fr & bh & bv
-                        if not new_fr:
-                            break
-                        fr |= new_fr
-                    if fr & not_goal:
-                        continue
                     nkey = (nbm << 10) | box
                     old = seen.get(nkey)
                     if old is not None and old <= ng:
                         continue
                     seen[nkey] = ng
+                    fr = nbm & wall_corner
+                    if fr:
+                        if fr & not_goal:
+                            continue
+                        while True:
+                            bh = wall_h | (((fr & not_last) << 1) | ((fr & not_first) >> 1))
+                            bv = wall_v | ((fr << C) | (fr >> C))
+                            new_fr = nbm & ~fr & bh & bv
+                            if not new_fr:
+                                break
+                            if new_fr & not_goal:
+                                fr = None
+                                break
+                            fr |= new_fr
+                        if fr is None:
+                            continue
                     nsum = sum_md - mindist[box] + mindist[dest]
                     f = ng + (lb_h if lb_h >= nsum else nsum)
                     if f >= len(buckets):
