@@ -305,24 +305,18 @@ def solve_level(R, C, rows, cap_ms=None):
                     i = POP[mask]
                     if i >= g:
                         continue
-                    lst = []
                     avail = full & ~mask
                     while avail:
                         lsb = avail & -avail
                         avail ^= lsb
-                        lst.append((mask | lsb, lsb.bit_length() - 1))
-                    trans[i].append((mask, lst))
+                        trans[i].append((mask, mask | lsb, lsb.bit_length() - 1))
                 TRANS[g] = trans
             for i in range(k):
                 dt = dist_t[cells[i]]
-                for mask, lst in trans[i]:
-                    cur = dp[mask]
-                    if cur >= INF:
-                        continue
-                    for nmask, j in lst:
-                        val = cur + dt[j]
-                        if val < dp[nmask]:
-                            dp[nmask] = val
+                for mask, nmask, j in trans[i]:
+                    val = dp[mask] + dt[j]
+                    if val < dp[nmask]:
+                        dp[nmask] = val
             h = dp[full] if k == g else min(dp[mask] for mask in range(size) if POP[mask] == k)
         else:
             # Many boxes/goals: sum of nearest-goal distances stays admissible.
