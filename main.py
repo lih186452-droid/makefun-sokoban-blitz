@@ -143,24 +143,31 @@ def solve_level(R, C, rows, cap_ms=None):
     _nsb_w = ~(_fc | ((walls & _nl) << 1))
     _nsb_e = ~((_fc << (C - 1)) | ((walls & _nf) >> 1))
     dist_cols = []
+    mindist = [INF] * (R * C)
     reach_all = 0
     for goal in goals:
         d = [INF] * N
         d[goal] = 0
+        mindist[goal] = 0
         frontier = BIT[goal]
         visited = frontier
+        remaining = open_all & ~frontier
         dy = 1
         while True:
             pred = (((frontier << C) & _nsb_s)
                     | ((frontier >> C) & _nsb_n)
                     | (((frontier & _nf) >> 1) & _nsb_w)
-                    | (((frontier & _nl) << 1) & _nsb_e)) & open_all & ~visited
+                    | (((frontier & _nl) << 1) & _nsb_e)) & remaining
             if not pred:
                 break
+            remaining ^= pred
             q = pred
             while q:
                 lsb = q & -q
-                d[lsb.bit_length() - 1] = dy
+                _cell = lsb.bit_length() - 1
+                d[_cell] = dy
+                if dy < mindist[_cell]:
+                    mindist[_cell] = dy
                 q ^= lsb
             visited |= pred
             frontier = pred
@@ -169,40 +176,12 @@ def solve_level(R, C, rows, cap_ms=None):
         dist_cols.append(d)
     dist_t = list(zip(*dist_cols))
     dead = open_all & ~reach_all
-    dead_grid = bytearray(N)
-    _dq = dead
-    while _dq:
-        _lsb = _dq & -_dq
-        dead_grid[_lsb.bit_length() - 1] = 1
-        _dq ^= _lsb
     if boxes & dead:
         return -1
 
-    first_col = ((1 << N) - 1) // ((1 << C) - 1) if C > 1 else (1 << N) - 1
-    full = (1 << N) - 1
-    not_first = full & ~first_col
-    not_last = full & ~(first_col << (C - 1))
-    wall_h = ((((walls & not_last) << 1) | ((walls & not_first) >> 1)
-               | first_col | (first_col << (C - 1))) & open_all)
-    wall_v = (((walls << C) | (walls >> C)
-               | ((1 << C) - 1) | (((1 << C) - 1) << (N - C))) & open_all)
-    wall_corner = wall_h & wall_v
+    not_first = _nf
+    not_last = _nl
 
-    def region(start_bit, boxes_mask):
-        open_m = open_all & ~boxes_mask
-        reg = start_bit
-        while True:
-            nxt = (
-                ((reg & not_last) << 1)
-                | ((reg & not_first) >> 1)
-                | (reg << C)
-                | (reg >> C)
-            ) & open_m | reg
-            if nxt == reg:
-                return reg
-            reg = nxt
-
-    hcache = {}
     acache = {} if (k == g and k >= 5) else None
 
     def heuristic(bm, parent_bm=0, pcell=-1):
@@ -258,26 +237,23 @@ def solve_level(R, C, rows, cap_ms=None):
                 return -1
             acache[bm] = (h, cells, rows_h, u, v, p)
             return h
-        cells = []
-        q = bm
-        while q:
-            lsb = q & -q
-            cells.append(lsb.bit_length() - 1)
-            q ^= lsb
         if k == g and k <= 4:
             if k == 1:
-                h = dist_t[cells[0]][0]
+                h = dist_t[(bm & -bm).bit_length() - 1][0]
             elif k == 2:
-                a = dist_t[cells[0]]
-                b = dist_t[cells[1]]
+                _l = bm & -bm
+                a = dist_t[_l.bit_length() - 1]
+                b = dist_t[(bm ^ _l).bit_length() - 1]
                 h = a[0] + b[1]
                 alt = a[1] + b[0]
                 if alt < h:
                     h = alt
             elif k == 3:
-                a0, a1, a2 = dist_t[cells[0]]
-                b0, b1, b2 = dist_t[cells[1]]
-                c0, c1, c2 = dist_t[cells[2]]
+                _l = bm & -bm; _q = bm ^ _l
+                a0, a1, a2 = dist_t[_l.bit_length() - 1]
+                _l = _q & -_q
+                b0, b1, b2 = dist_t[_l.bit_length() - 1]
+                c0, c1, c2 = dist_t[(_q ^ _l).bit_length() - 1]
                 h = a0 + b1 + c2
                 alt = a0 + b2 + c1
                 if alt < h:
@@ -295,10 +271,13 @@ def solve_level(R, C, rows, cap_ms=None):
                 if alt < h:
                     h = alt
             else:
-                a0, a1, a2, a3 = dist_t[cells[0]]
-                b0, b1, b2, b3 = dist_t[cells[1]]
-                c0, c1, c2, c3 = dist_t[cells[2]]
-                d0, d1, d2, d3 = dist_t[cells[3]]
+                _l = bm & -bm; _q = bm ^ _l
+                a0, a1, a2, a3 = dist_t[_l.bit_length() - 1]
+                _l = _q & -_q; _q ^= _l
+                b0, b1, b2, b3 = dist_t[_l.bit_length() - 1]
+                _l = _q & -_q
+                c0, c1, c2, c3 = dist_t[_l.bit_length() - 1]
+                d0, d1, d2, d3 = dist_t[(_q ^ _l).bit_length() - 1]
                 h = a0 + b1 + c2 + d3
                 alt = a0 + b1 + c3 + d2
                 if alt < h:
@@ -370,6 +349,12 @@ def solve_level(R, C, rows, cap_ms=None):
                 if alt < h:
                     h = alt
         elif g <= 10:
+            cells = []
+            q = bm
+            while q:
+                lsb = q & -q
+                cells.append(lsb.bit_length() - 1)
+                q ^= lsb
             size = 1 << g
             dp = [INF] * size
             dp[0] = 0
@@ -395,7 +380,6 @@ def solve_level(R, C, rows, cap_ms=None):
                 h = dp[full] if k == g else min(dp[mask] for mask in range(size) if POP[mask] == k)
                 if h >= INF:
                     h = -1
-                hcache[bm] = h
                 return h
             if trans is None:
                 trans = [[] for _ in range(g)]
@@ -424,11 +408,14 @@ def solve_level(R, C, rows, cap_ms=None):
             h = dp[full] if k == g else min(dp[mask] for mask in range(size) if POP[mask] == k)
         else:
             h = 0
-            for cell in cells:
+            q = bm
+            while q:
+                lsb = q & -q
+                cell = lsb.bit_length() - 1
+                q ^= lsb
                 h += min(dist_t[cell])
         if h >= INF:
             h = -1
-        hcache[bm] = h
         return h
 
     def build_moves(cell):
@@ -436,17 +423,17 @@ def solve_level(R, C, rows, cap_ms=None):
         lst = []
         if r > 0 and r + 1 < R:
             dest = cell - C; stand = cell + C
-            if not wall_grid[dest] and not wall_grid[stand] and not dead_grid[dest]:
+            if not wall_grid[dest] and not wall_grid[stand] and mindist[dest] < INF:
                 lst.append((dest, BIT[dest], BIT[stand]))
             dest = cell + C; stand = cell - C
-            if not wall_grid[dest] and not wall_grid[stand] and not dead_grid[dest]:
+            if not wall_grid[dest] and not wall_grid[stand] and mindist[dest] < INF:
                 lst.append((dest, BIT[dest], BIT[stand]))
         if c > 0 and c + 1 < C:
             dest = cell - 1; stand = cell + 1
-            if not wall_grid[dest] and not wall_grid[stand] and not dead_grid[dest]:
+            if not wall_grid[dest] and not wall_grid[stand] and mindist[dest] < INF:
                 lst.append((dest, BIT[dest], BIT[stand]))
             dest = cell + 1; stand = cell - 1
-            if not wall_grid[dest] and not wall_grid[stand] and not dead_grid[dest]:
+            if not wall_grid[dest] and not wall_grid[stand] and mindist[dest] < INF:
                 lst.append((dest, BIT[dest], BIT[stand]))
         return tuple(lst)
 
@@ -456,13 +443,9 @@ def solve_level(R, C, rows, cap_ms=None):
     if cap_ms is not None and (time.perf_counter() - _t0) * 1000 > cap_ms:
         LAST_INFO.update(triggered=True, lb=h0, pops=0)
         return h0
-    mindist = list(map(min, dist_t))
-    reg0 = region(BIT[player], boxes)
-    seen = {(boxes, player): 0}
     expanded = {}
     exp_get = expanded.get
-    buckets = [[] for _ in range(h0 + 32)]
-    blen = h0 + 32
+    buckets = {}
     _BIT = BIT
     sum_md0 = 0
     _q = boxes
@@ -470,12 +453,14 @@ def solve_level(R, C, rows, cap_ms=None):
         _lsb = _q & -_q
         sum_md0 += mindist[_lsb.bit_length() - 1]
         _q ^= _lsb
-    buckets[h0].append((0, boxes, player, h0, sum_md0, 0))
+    buckets[h0] = [(0, boxes, player, h0, sum_md0, 0)]
     cur_f = h0
-    not_goal = ~goal_mask
     _pops = 0
-    while cur_f < blen:
-        bucket = buckets[cur_f]
+    while buckets:
+        bucket = buckets.pop(cur_f, None)
+        if bucket is None:
+            cur_f += 1
+            continue
         while bucket:
             gcur, bm, pcell, hknown, sum_md, parent_bm = bucket.pop()
             _pops += 1
@@ -486,11 +471,11 @@ def solve_level(R, C, rows, cap_ms=None):
             _el = exp_get(bm)
             if _el is not None:
                 _pb = _BIT[pcell]
-                _rg, _gg = _el[0]
-                if _gg <= gcur and _rg & _pb:
-                    continue
-                if len(_el) > 1:
-                    for _rg, _gg in _el[1:]:
+                if type(_el) is tuple:
+                    if _el[1] <= gcur and _el[0] & _pb:
+                        continue
+                else:
+                    for _rg, _gg in _el:
                         if _gg <= gcur and _rg & _pb:
                             _dup = True
                             break
@@ -504,10 +489,11 @@ def solve_level(R, C, rows, cap_ms=None):
                     continue
                 f = gcur + h
                 if f > cur_f:
-                    if f >= blen:
-                        buckets.extend([[] for _ in range(f - blen + 64)])
-                        blen = f + 64
-                    buckets[f].append((gcur, bm, pcell, h, sum_md, parent_bm))
+                    _bk = buckets.get(f)
+                    if _bk is None:
+                        buckets[f] = [(gcur, bm, pcell, h, sum_md, parent_bm)]
+                    else:
+                        _bk.append((gcur, bm, pcell, h, sum_md, parent_bm))
                     continue
             else:
                 h = hknown
@@ -524,7 +510,9 @@ def solve_level(R, C, rows, cap_ms=None):
                     break
                 reg = nxt
             if _el is None:
-                expanded[bm] = [(reg, gcur)]
+                expanded[bm] = (reg, gcur)
+            elif type(_el) is tuple:
+                expanded[bm] = [_el, (reg, gcur)]
             else:
                 _el.append((reg, gcur))
             ng = gcur + 1
@@ -542,35 +530,18 @@ def solve_level(R, C, rows, cap_ms=None):
                     if dbit & bm or not (sbit & reg):
                         continue
                     nbm = bm ^ lsb ^ dbit
-                    if not (nbm & not_goal):
-                        return ng
-                    nkey = (nbm, box)
-                    old = seen.get(nkey)
-                    if old is not None and old <= ng:
-                        continue
-                    seen[nkey] = ng
-                    fr = nbm & wall_corner
-                    if fr:
-                        if fr & not_goal:
-                            continue
-                        while True:
-                            bh = wall_h | (((fr & not_last) << 1) | ((fr & not_first) >> 1))
-                            bv = wall_v | ((fr << C) | (fr >> C))
-                            new_fr = nbm & ~fr & bh & bv
-                            if not new_fr:
-                                break
-                            if new_fr & not_goal:
-                                fr = None
-                                break
-                            fr |= new_fr
-                        if fr is None:
-                            continue
                     nsum = sum_md - mindist[box] + mindist[dest]
+                    if nsum == 0:
+                        return ng
                     f = ng + (lb_h if lb_h >= nsum else nsum)
-                    if f >= blen:
-                        buckets.extend([[] for _ in range(f - blen + 64)])
-                        blen = f + 64
-                    buckets[f].append((ng, nbm, box, -1, nsum, bm))
+                    if f == cur_f:
+                        bucket.append((ng, nbm, box, -1, nsum, bm))
+                    else:
+                        _bk = buckets.get(f)
+                        if _bk is None:
+                            buckets[f] = [(ng, nbm, box, -1, nsum, bm)]
+                        else:
+                            _bk.append((ng, nbm, box, -1, nsum, bm))
         cur_f += 1
     return -1
 
