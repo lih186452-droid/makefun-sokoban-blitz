@@ -3,19 +3,6 @@ import os
 import sys
 import time
 
-# Whole-file budget-adaptive cap (round 7, validated round 8),
-# extending the round-6 per-level cap (bench-iter-round7.md).
-# Answers must be exact and each test caps at 0.94s wall for the
-# whole file incl. startup, so solve_data works to a 740ms budget:
-# first pass caps each level at min(FIRST_MAX_MS, remaining budget
-# minus a reserve for every later level, at least a fair share);
-# levels that hit their cap return the exact search's current lower
-# bound (cur_f -- wrong iff lb < optimum, the same failure as the
-# timeout it replaces, empirically lb == optimum on triggered hard
-# levels) and are retried in order with whatever budget the easy
-# levels left unused, only when the retry cap beats the first cap
-# (the search is deterministic, so a retry's lb never regresses).
-# A single-level file skips the first pass and gets the full budget.
 CAP_MS = 600.0  # default per-level cap for direct solve_level calls
 BUDGET_MS = 740.0  # whole-file solve budget; None disables caps
 RESERVE_MS = 45.0  # covers per-level setup (dist tables/matching) before the first cap check  # first-pass reserve per later level
@@ -26,6 +13,84 @@ INF = 1000000
 BIT = [1 << i for i in range(1024)]
 POP = [i.bit_count() for i in range(1024)]
 TRANS = {}
+
+
+def _hung_scratch(rows, n):
+    u = [0] * (n + 1); v = [0] * (n + 1); p = [0] * (n + 1); way = [0] * (n + 1)
+    for i in range(1, n + 1):
+        p[0] = i; j0 = 0
+        minv = [10 ** 18] * (n + 1); used = [False] * (n + 1)
+        while True:
+            used[j0] = True; i0 = p[j0]; delta = 10 ** 18; j1 = -1
+            ri = rows[i0 - 1]; ui = u[i0]
+            for j in range(1, n + 1):
+                if used[j]:
+                    continue
+                cur = ri[j - 1] - ui - v[j]
+                if cur < minv[j]:
+                    minv[j] = cur; way[j] = j0
+                if minv[j] < delta:
+                    delta = minv[j]; j1 = j
+            for j in range(n + 1):
+                if used[j]:
+                    u[p[j]] += delta; v[j] -= delta
+                else:
+                    minv[j] -= delta
+            j0 = j1
+            if p[j0] == 0:
+                break
+        while True:
+            j1 = way[j0]; p[j0] = p[j1]; j0 = j1
+            if j0 == 0:
+                break
+    h = 0
+    for j in range(1, n + 1):
+        h += rows[p[j] - 1][j - 1]
+    return h, u, v, p
+
+
+def _hung_repair(rows, u0, v0, p0, m, n):
+    u = list(u0); v = list(v0); p = list(p0); way = [0] * (n + 1)
+    for j in range(1, n + 1):
+        if p[j] == m + 1:
+            p[j] = 0
+            break
+    rm = rows[m]
+    best = rm[0] - v[1]
+    for j in range(1, n):
+        val = rm[j] - v[j + 1]
+        if val < best:
+            best = val
+    u[m + 1] = best
+    p[0] = m + 1; j0 = 0
+    minv = [10 ** 18] * (n + 1); used = [False] * (n + 1)
+    while True:
+        used[j0] = True; i0 = p[j0]; delta = 10 ** 18; j1 = -1
+        ri = rows[i0 - 1]; ui = u[i0]
+        for j in range(1, n + 1):
+            if used[j]:
+                continue
+            cur = ri[j - 1] - ui - v[j]
+            if cur < minv[j]:
+                minv[j] = cur; way[j] = j0
+            if minv[j] < delta:
+                delta = minv[j]; j1 = j
+        for j in range(n + 1):
+            if used[j]:
+                u[p[j]] += delta; v[j] -= delta
+            else:
+                minv[j] -= delta
+        j0 = j1
+        if p[j0] == 0:
+            break
+    while True:
+        j1 = way[j0]; p[j0] = p[j1]; j0 = j1
+        if j0 == 0:
+            break
+    h = 0
+    for j in range(1, n + 1):
+        h += rows[p[j] - 1][j - 1]
+    return h, u, v, p
 
 
 def solve_level(R, C, rows, cap_ms=None):
@@ -83,7 +148,6 @@ def solve_level(R, C, rows, cap_ms=None):
     _nsb_s = ~((_fr << (N - C)) | (walls >> C))
     _nsb_w = ~(_fc | ((walls & _nl) << 1))
     _nsb_e = ~((_fc << (C - 1)) | ((walls & _nf) >> 1))
-    # Push distance from every cell to each goal (pull BFS, other boxes ignored).
     dist_cols = []
     reach_all = 0
     for goal in goals:
@@ -129,7 +193,6 @@ def solve_level(R, C, rows, cap_ms=None):
     wall_v = (((walls << C) | (walls >> C)
                | ((1 << C) - 1) | (((1 << C) - 1) << (N - C))) & open_all)
     wall_corner = wall_h & wall_v
-    # Player reachable region by bitboard dilation.
 
     def region(start_bit, boxes_mask):
         open_m = open_all & ~boxes_mask
@@ -145,18 +208,36 @@ def solve_level(R, C, rows, cap_ms=None):
                 return reg
             reg = nxt
 
-    # Round-3 iteration (oracle-gated, same search tree/answers):
-    # full-region bitboard dilation, manual matching minimum (no
-    # min(tuple) construction), loop-based move filtering, and
-    # dead cells from pull-BFS reachability mask. See
-    # bench-iter-round3.md in the batch directory.
-    # Admissible heuristic: minimum-cost one-to-one box/goal matching of
-    # push distances (cached per box set). -1 means no matching exists.
     hcache = {}
+    acache = {} if (k == g and k >= 5) else None
 
-    def heuristic(bm):
-        h = hcache.get(bm)
-        if h is not None:
+    def heuristic(bm, parent_bm=0, pcell=-1):
+        if acache is not None:
+            ent = acache.get(bm)
+            if ent is not None:
+                return ent[0]
+            ent = acache.get(parent_bm) if parent_bm else None
+            if ent is not None:
+                pcells, pu, pv, pp = ent[1], ent[2], ent[3], ent[4]
+                m = pcells.index(pcell)
+                dest = ((bm ^ parent_bm) ^ BIT[pcell]).bit_length() - 1
+                cells = pcells[:m] + [dest] + pcells[m + 1:]
+                rows_h = [dist_t[c] for c in cells]
+                h, u, v, p = _hung_repair(rows_h, pu, pv, pp, m, k)
+            else:
+                cells_l = []
+                q = bm
+                while q:
+                    lsb = q & -q
+                    cells_l.append(lsb.bit_length() - 1)
+                    q ^= lsb
+                cells = cells_l
+                rows_h = [dist_t[c] for c in cells]
+                h, u, v, p = _hung_scratch(rows_h, k)
+            if h >= INF:
+                acache[bm] = (-1, cells, u, v, p)
+                return -1
+            acache[bm] = (h, cells, u, v, p)
             return h
         cells = []
         q = bm
@@ -270,8 +351,6 @@ def solve_level(R, C, rows, cap_ms=None):
                 if alt < h:
                     h = alt
         elif g <= 10:
-            # DP over goal subsets: dp[mask] = min cost assigning the
-            # first popcount(mask) boxes to the goals in mask.
             size = 1 << g
             dp = [INF] * size
             dp[0] = 0
@@ -305,21 +384,26 @@ def solve_level(R, C, rows, cap_ms=None):
                     i = POP[mask]
                     if i >= g:
                         continue
+                    lst = []
                     avail = full & ~mask
                     while avail:
                         lsb = avail & -avail
                         avail ^= lsb
-                        trans[i].append((mask, mask | lsb, lsb.bit_length() - 1))
+                        lst.append((mask | lsb, lsb.bit_length() - 1))
+                    trans[i].append((mask, lst))
                 TRANS[g] = trans
             for i in range(k):
                 dt = dist_t[cells[i]]
-                for mask, nmask, j in trans[i]:
-                    val = dp[mask] + dt[j]
-                    if val < dp[nmask]:
-                        dp[nmask] = val
+                for mask, lst in trans[i]:
+                    cur = dp[mask]
+                    if cur >= INF:
+                        continue
+                    for nmask, j in lst:
+                        val = cur + dt[j]
+                        if val < dp[nmask]:
+                            dp[nmask] = val
             h = dp[full] if k == g else min(dp[mask] for mask in range(size) if POP[mask] == k)
         else:
-            # Many boxes/goals: sum of nearest-goal distances stays admissible.
             h = 0
             for cell in cells:
                 h += min(dist_t[cell])
@@ -353,20 +437,9 @@ def solve_level(R, C, rows, cap_ms=None):
     if cap_ms is not None and (time.perf_counter() - _t0) * 1000 > cap_ms:
         LAST_INFO.update(triggered=True, lb=h0, pops=0)
         return h0
-    # Lazy A* evaluation (round 4, oracle-gated): most generated
-    # children are never expanded, so children enter the bucket queue
-    # with an admissible lower bound only -- max(h(parent)-1, sum of
-    # nearest-goal push distances, maintained incrementally) -- and
-    # the exact matching heuristic plus player-region canonicalisation
-    # are computed only when a node is popped.  A popped node whose
-    # exact f exceeds the current bucket is reinserted at its exact f,
-    # so expansion order and the first goal generated stay optimal.
-    # Deadlock pruning is recursive freeze detection (bit-parallel):
-    # a box blocked on both axes by walls or frozen boxes never moves;
-    # this subsumes the old 2x2 freeze check.
     mindist = list(map(min, dist_t))
     reg0 = region(BIT[player], boxes)
-    seen = {(boxes << 10) | player: 0}
+    seen = {(boxes, player): 0}
     expanded = {}
     buckets = [[] for _ in range(h0 + 32)]
     sum_md0 = 0
@@ -375,37 +448,34 @@ def solve_level(R, C, rows, cap_ms=None):
         _lsb = _q & -_q
         sum_md0 += mindist[_lsb.bit_length() - 1]
         _q ^= _lsb
-    buckets[h0].append((0, boxes, player, h0, sum_md0))
+    buckets[h0].append((0, boxes, player, h0, sum_md0, 0))
     cur_f = h0
     not_goal = ~goal_mask
     _pops = 0
     while cur_f < len(buckets):
         bucket = buckets[cur_f]
         while bucket:
-            gcur, bm, pcell, hknown, sum_md = bucket.pop()
+            gcur, bm, pcell, hknown, sum_md, parent_bm = bucket.pop()
             _pops += 1
             if cap_ms is not None and _pops & 255 == 0 and \
                     (time.perf_counter() - _t0) * 1000 > cap_ms:
                 LAST_INFO.update(triggered=True, lb=cur_f, pops=_pops)
                 return cur_f
-            key = (bm << 10) | pcell
+            key = (bm, pcell)
             if seen.get(key, -1) < gcur:
                 continue
             if hknown < 0:
-                h = hcache.get(bm)
-                if h is None:
-                    h = heuristic(bm)
+                h = heuristic(bm, parent_bm, pcell)
                 if h < 0:
                     continue
                 f = gcur + h
                 if f > cur_f:
                     if f >= len(buckets):
                         buckets.extend([[] for _ in range(f - len(buckets) + 64)])
-                    buckets[f].append((gcur, bm, pcell, h, sum_md))
+                    buckets[f].append((gcur, bm, pcell, h, sum_md, parent_bm))
                     continue
             else:
                 h = hknown
-            # Player region, computed only for nodes actually expanded.
             open_m = open_all & ~bm
             reg = BIT[pcell]
             while True:
@@ -418,7 +488,7 @@ def solve_level(R, C, rows, cap_ms=None):
                 if nxt == reg:
                     break
                 reg = nxt
-            rkey = (bm << 10) | ((reg & -reg).bit_length() - 1)
+            rkey = (bm, (reg & -reg).bit_length() - 1)
             old = expanded.get(rkey)
             if old is not None and old <= gcur:
                 continue
@@ -440,7 +510,7 @@ def solve_level(R, C, rows, cap_ms=None):
                     nbm = bm ^ lsb ^ dbit
                     if not (nbm & not_goal):
                         return ng
-                    nkey = (nbm << 10) | box
+                    nkey = (nbm, box)
                     old = seen.get(nkey)
                     if old is not None and old <= ng:
                         continue
@@ -467,7 +537,7 @@ def solve_level(R, C, rows, cap_ms=None):
                         buckets.extend(
                             [[] for _ in range(f - len(buckets) + 64)]
                         )
-                    buckets[f].append((ng, nbm, box, -1, nsum))
+                    buckets[f].append((ng, nbm, box, -1, nsum, bm))
         cur_f += 1
     return -1
 
