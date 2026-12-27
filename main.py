@@ -1,4 +1,3 @@
-# Sokoban push-count solver using a matching heuristic and deadlock pruning.
 import os
 import sys
 import time
@@ -46,18 +45,18 @@ def _hung_scratch(rows, n):
     return sum(u[1:]) + sum(v[1:]), u, v, p
 
 
-def _hung_repair(rows, u0, v0, p0, m, n):
-    u = list(u0); v = list(v0); p = list(p0); way = [0] * (n + 1)
-    for j in range(1, n + 1):
-        if p[j] == m + 1:
-            p[j] = 0
-            break
-    rm = rows[m]
-    best = rm[0] - v[1]
-    for j in range(1, n):
-        val = rm[j] - v[j + 1]
-        if val < best:
-            best = val
+def _hung_repair(rows, u0, v0, p0, m, n, aj=-1, best=None):
+    u = u0[:]; v = v0[:]; p = p0[:]; way = [0] * (n + 1)
+    if aj < 0:
+        aj = p.index(m + 1, 1)
+    p[aj] = 0
+    if best is None:
+        rm = rows[m]
+        best = rm[0] - v[1]
+        for j in range(1, n):
+            val = rm[j] - v[j + 1]
+            if val < best:
+                best = val
     u[m + 1] = best
     p[0] = m + 1; j0 = 0
     minv = [10 ** 18] * (n + 1); used = [False] * (n + 1)
@@ -213,11 +212,36 @@ def solve_level(R, C, rows, cap_ms=None):
             ent = acache.get(parent_bm) if parent_bm else None
             if ent is not None:
                 pcells, prows, pu, pv, pp = ent[1], ent[2], ent[3], ent[4], ent[5]
+                if len(ent) > 6:
+                    hc, pu, pv, pp = _hung_repair(prows, pu, pv, pp, ent[6], k)
+                    ent = (hc, pcells, prows, pu, pv, pp)
+                    acache[parent_bm] = ent
                 m = pcells.index(pcell)
                 dest = ((bm ^ parent_bm) ^ BIT[pcell]).bit_length() - 1
                 cells = list(pcells); cells[m] = dest
                 rows_h = list(prows); rows_h[m] = dist_t[dest]
-                h, u, v, p = _hung_repair(rows_h, pu, pv, pp, m, k)
+                aj = pp.index(m + 1, 1)
+                asg = aj - 1
+                delta = dist_t[dest][asg] - dist_t[pcell][asg]
+                best = None
+                if ent[0] >= 0 and (delta == 1 or delta == -1):
+                    rd = dist_t[dest]
+                    best = rd[0] - pv[1]
+                    for j in range(1, k):
+                        val = rd[j] - pv[j + 1]
+                        if val < best:
+                            best = val
+                    if best == pu[m + 1] + delta:
+                        u = pu[:]
+                        u[m + 1] = best
+                        h = ent[0] + delta
+                        acache[bm] = (h, cells, rows_h, u, pv, pp)
+                        return h
+                    if delta == 1 and best == pu[m + 1]:
+                        h = ent[0] + 1
+                        acache[bm] = (h, cells, rows_h, pu, pv, pp, m)
+                        return h
+                h, u, v, p = _hung_repair(rows_h, pu, pv, pp, m, k, aj, best)
             else:
                 cells_l = []
                 q = bm
