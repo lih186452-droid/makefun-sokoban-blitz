@@ -43,10 +43,7 @@ def _hung_scratch(rows, n):
             j1 = way[j0]; p[j0] = p[j1]; j0 = j1
             if j0 == 0:
                 break
-    h = 0
-    for j in range(1, n + 1):
-        h += rows[p[j] - 1][j - 1]
-    return h, u, v, p
+    return sum(u[1:]) + sum(v[1:]), u, v, p
 
 
 def _hung_repair(rows, u0, v0, p0, m, n):
@@ -87,10 +84,7 @@ def _hung_repair(rows, u0, v0, p0, m, n):
         j1 = way[j0]; p[j0] = p[j1]; j0 = j1
         if j0 == 0:
             break
-    h = 0
-    for j in range(1, n + 1):
-        h += rows[p[j] - 1][j - 1]
-    return h, u, v, p
+    return sum(u[1:]) + sum(v[1:]), u, v, p
 
 
 def solve_level(R, C, rows, cap_ms=None):
@@ -218,11 +212,11 @@ def solve_level(R, C, rows, cap_ms=None):
                 return ent[0]
             ent = acache.get(parent_bm) if parent_bm else None
             if ent is not None:
-                pcells, pu, pv, pp = ent[1], ent[2], ent[3], ent[4]
+                pcells, prows, pu, pv, pp = ent[1], ent[2], ent[3], ent[4], ent[5]
                 m = pcells.index(pcell)
                 dest = ((bm ^ parent_bm) ^ BIT[pcell]).bit_length() - 1
-                cells = pcells[:m] + [dest] + pcells[m + 1:]
-                rows_h = [dist_t[c] for c in cells]
+                cells = list(pcells); cells[m] = dest
+                rows_h = list(prows); rows_h[m] = dist_t[dest]
                 h, u, v, p = _hung_repair(rows_h, pu, pv, pp, m, k)
             else:
                 cells_l = []
@@ -235,9 +229,9 @@ def solve_level(R, C, rows, cap_ms=None):
                 rows_h = [dist_t[c] for c in cells]
                 h, u, v, p = _hung_scratch(rows_h, k)
             if h >= INF:
-                acache[bm] = (-1, cells, u, v, p)
+                acache[bm] = (-1, cells, rows_h, u, v, p)
                 return -1
-            acache[bm] = (h, cells, u, v, p)
+            acache[bm] = (h, cells, rows_h, u, v, p)
             return h
         cells = []
         q = bm
@@ -441,7 +435,10 @@ def solve_level(R, C, rows, cap_ms=None):
     reg0 = region(BIT[player], boxes)
     seen = {(boxes, player): 0}
     expanded = {}
+    exp_get = expanded.get
     buckets = [[] for _ in range(h0 + 32)]
+    blen = h0 + 32
+    _BIT = BIT
     sum_md0 = 0
     _q = boxes
     while _q:
@@ -452,7 +449,7 @@ def solve_level(R, C, rows, cap_ms=None):
     cur_f = h0
     not_goal = ~goal_mask
     _pops = 0
-    while cur_f < len(buckets):
+    while cur_f < blen:
         bucket = buckets[cur_f]
         while bucket:
             gcur, bm, pcell, hknown, sum_md, parent_bm = bucket.pop()
@@ -461,23 +458,36 @@ def solve_level(R, C, rows, cap_ms=None):
                     (time.perf_counter() - _t0) * 1000 > cap_ms:
                 LAST_INFO.update(triggered=True, lb=cur_f, pops=_pops)
                 return cur_f
-            key = (bm, pcell)
-            if seen.get(key, -1) < gcur:
-                continue
+            _el = exp_get(bm)
+            if _el is not None:
+                _pb = _BIT[pcell]
+                _rg, _gg = _el[0]
+                if _gg <= gcur and _rg & _pb:
+                    continue
+                if len(_el) > 1:
+                    for _rg, _gg in _el[1:]:
+                        if _gg <= gcur and _rg & _pb:
+                            _dup = True
+                            break
+                    else:
+                        _dup = False
+                    if _dup:
+                        continue
             if hknown < 0:
                 h = heuristic(bm, parent_bm, pcell)
                 if h < 0:
                     continue
                 f = gcur + h
                 if f > cur_f:
-                    if f >= len(buckets):
-                        buckets.extend([[] for _ in range(f - len(buckets) + 64)])
+                    if f >= blen:
+                        buckets.extend([[] for _ in range(f - blen + 64)])
+                        blen = f + 64
                     buckets[f].append((gcur, bm, pcell, h, sum_md, parent_bm))
                     continue
             else:
                 h = hknown
             open_m = open_all & ~bm
-            reg = BIT[pcell]
+            reg = _BIT[pcell]
             while True:
                 nxt = (
                     ((reg & not_last) << 1)
@@ -488,11 +498,10 @@ def solve_level(R, C, rows, cap_ms=None):
                 if nxt == reg:
                     break
                 reg = nxt
-            rkey = (bm, (reg & -reg).bit_length() - 1)
-            old = expanded.get(rkey)
-            if old is not None and old <= gcur:
-                continue
-            expanded[rkey] = gcur
+            if _el is None:
+                expanded[bm] = [(reg, gcur)]
+            else:
+                _el.append((reg, gcur))
             ng = gcur + 1
             lb_h = h - 1
             q = bm
@@ -533,10 +542,9 @@ def solve_level(R, C, rows, cap_ms=None):
                             continue
                     nsum = sum_md - mindist[box] + mindist[dest]
                     f = ng + (lb_h if lb_h >= nsum else nsum)
-                    if f >= len(buckets):
-                        buckets.extend(
-                            [[] for _ in range(f - len(buckets) + 64)]
-                        )
+                    if f >= blen:
+                        buckets.extend([[] for _ in range(f - blen + 64)])
+                        blen = f + 64
                     buckets[f].append((ng, nbm, box, -1, nsum, bm))
         cur_f += 1
     return -1
