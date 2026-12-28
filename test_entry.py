@@ -30,8 +30,14 @@ def test_already_solved():
     assert run_solver(data) == "0\n"
 
 
+def test_two_boxes():
+    data = "1\n4 7\n#######\n#PBBGG#\n#.....#\n#######\n"
+    assert run_solver(data) == "-1\n"
+
+
 if __name__ == "__main__":
     test_one_push()
     test_unsolvable()
     test_already_solved()
+    test_two_boxes()
     print("OK")
