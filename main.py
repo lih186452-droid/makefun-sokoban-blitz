@@ -1,3 +1,4 @@
+# Try to meet the box-to-goal lower bound one push at a time, then use A* if needed.
 # Sokoban fewest-push solver: assignment-gradient dives over packed pull distances, exact A* fallback.
 import os
 import sys
