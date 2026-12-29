@@ -1,5 +1,5 @@
-# Search for the fewest pushes with a per-level deadline drawn from the file's time budget.
-# Read from MAKEFUN_INPUT_DIR (default /input) and write to MAKEFUN_OUTPUT_DIR (default /output).
+# The fewest-push search tries up to six dives before A* runs against the level deadline.
+# MAKEFUN_INPUT_DIR and MAKEFUN_OUTPUT_DIR select the folders, falling back to /input and /output.
 from itertools import islice
 from os import environ, listdir
 from operator import itemgetter
@@ -7,7 +7,7 @@ from time import perf_counter
 
 BIT = list(map(1 .__lshift__, range(256)))
 # dive attempts: bit0 rev order, bit1 rev dirs, bit2 alt asg
-ATT = b'\x00\x01\x02\x05\x03\x04\x07\x06'
+ATT = b'\x00\x01\x02\x05\x03\x04'
 # 1000000 below = unreachable pull distance
 # PERM3B/PAIR4: permutation tables as bytes, each byte is a goal index
 PAIR4 = (b'\x00\x01\x02\x03', b'\x00\x02\x01\x03', b'\x00\x03\x01\x02',

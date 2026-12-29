@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/u-bryanphan-sokoban-blitz-fewest-push-solver-in-least-b13c8c83/lih186452-droid/makefun-sokoban-blitz/rank.svg)](https://make.fun/bounty/u-bryanphan-sokoban-blitz-fewest-push-solver-in-least-b13c8c83/leaderboard)
 [![reward](https://make.fun/badge/u-bryanphan-sokoban-blitz-fewest-push-solver-in-least-b13c8c83/lih186452-droid/makefun-sokoban-blitz/reward.svg)](https://make.fun/bounty/u-bryanphan-sokoban-blitz-fewest-push-solver-in-least-b13c8c83)
 
-The solver estimates the fewest pushes by tracing possible box moves backward from each goal and finding the cheapest pairing of boxes and goals. It first tries pushes that reduce the estimate by one. If those attempts stall, A* explores alternatives in order of pushes made plus estimated pushes remaining. All levels in a file share about 0.32 seconds of search time. When a level reaches its deadline, the solver returns the current lower bound, which may fall short of the minimum.
+The solver works backward from the goals to estimate the fewest pushes needed for each box. On multi-box levels it tries up to six greedy dives, varying which box and direction it tries first and how it breaks ties between goal assignments. A single box needs only one dive. If the dives stall, A* ranks positions by pushes already made plus the estimated pushes left. Each level gets a deadline from a shared budget of about 0.32 seconds per file. If time runs out, A* returns its current lower bound, which can underestimate the true minimum.
 
 ## Run
 

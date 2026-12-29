@@ -6,15 +6,19 @@ from tempfile import TemporaryDirectory
 
 
 def run_case(level):
-    with TemporaryDirectory() as temp:
-        source = Path(temp) / "input"
-        target = Path(temp) / "output"
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        source = root / "input"
+        target = root / "output"
         source.mkdir()
         target.mkdir()
         (source / "case.in").write_text(level, encoding="ascii")
-        env = dict(os.environ, MAKEFUN_INPUT_DIR=str(source), MAKEFUN_OUTPUT_DIR=str(target))
-        subprocess.run([sys.executable, Path(__file__).with_name("main.py")],
-                       env=env, check=True, stdin=subprocess.DEVNULL)
+        subprocess.run(
+            [sys.executable, Path(__file__).with_name("main.py")],
+            env=dict(os.environ, MAKEFUN_INPUT_DIR=str(source), MAKEFUN_OUTPUT_DIR=str(target)),
+            stdin=subprocess.DEVNULL,
+            check=True,
+        )
         return (target / "case.out").read_text(encoding="ascii")
 
 
