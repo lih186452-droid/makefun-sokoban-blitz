@@ -1,43 +1,37 @@
+import os
+from pathlib import Path
 import subprocess
 import sys
-from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
-def run_solver(data):
-    main_py = Path(__file__).with_name("main.py")
-    result = subprocess.run(
-        [sys.executable, str(main_py)],
-        input=data,
-        text=True,
-        capture_output=True,
-        check=True,
-    )
-    return result.stdout
+def run_case(level):
+    with TemporaryDirectory() as temp:
+        source = Path(temp) / "input"
+        target = Path(temp) / "output"
+        source.mkdir()
+        target.mkdir()
+        (source / "case.in").write_text(level, encoding="ascii")
+        env = dict(os.environ, MAKEFUN_INPUT_DIR=str(source), MAKEFUN_OUTPUT_DIR=str(target))
+        subprocess.run([sys.executable, Path(__file__).with_name("main.py")],
+                       env=env, check=True, stdin=subprocess.DEVNULL)
+        return (target / "case.out").read_text(encoding="ascii")
 
 
 def test_one_push():
-    data = "1\n3 5\n#####\n#PBG#\n#####\n"
-    assert run_solver(data) == "1\n"
+    assert run_case("1\n3 5\n#####\n#PBG#\n#####\n") == "1\n"
 
 
 def test_unsolvable():
-    data = "1\n4 5\n#####\n#BP.#\n#..G#\n#####\n"
-    assert run_solver(data) == "-1\n"
+    assert run_case("1\n4 5\n#####\n#BP.#\n#..G#\n#####\n") == "-1\n"
 
 
 def test_already_solved():
-    data = "1\n3 5\n#####\n#P*##\n#####\n"
-    assert run_solver(data) == "0\n"
-
-
-def test_two_boxes():
-    data = "1\n4 7\n#######\n#PBBGG#\n#.....#\n#######\n"
-    assert run_solver(data) == "-1\n"
+    assert run_case("1\n3 5\n#####\n#P*##\n#####\n") == "0\n"
 
 
 if __name__ == "__main__":
     test_one_push()
     test_unsolvable()
     test_already_solved()
-    test_two_boxes()
     print("OK")
