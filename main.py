@@ -1,7 +1,7 @@
-# The fewest-push search tries up to six dives before A* runs against the level deadline.
-# MAKEFUN_INPUT_DIR and MAKEFUN_OUTPUT_DIR select the folders, falling back to /input and /output.
+# Search for the fewest pushes under a deadline with up to six dives before A*.
+# Use environment directories (defaults /input and /output) and exit immediately after writing.
 from itertools import islice
-from os import environ, listdir
+from os import environ, listdir, _exit
 from operator import itemgetter
 from time import perf_counter
 
@@ -276,4 +276,6 @@ for i in range(t, 0, -1):
                        remaining / i)))) + "\n"
 open(environ.get("MAKEFUN_OUTPUT_DIR", "/output") + "/"
      + n[:-3] + ".out", "wb").write(out.encode())
+
+_exit(0)
 
