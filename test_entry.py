@@ -31,8 +31,13 @@ def test_already_solved():
     assert run_case("1\n3 5\n#####\n#P*##\n#####\n") == "0\n"
 
 
+def test_two_pushes():
+    assert run_case("1\n3 7\n#######\n#P.B.G#\n#######\n") == "2\n"
+
+
 if __name__ == "__main__":
     test_one_push()
     test_unsolvable()
     test_already_solved()
+    test_two_pushes()
     print("OK")
