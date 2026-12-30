@@ -1,5 +1,5 @@
 # Search for the fewest pushes under a deadline with up to six dives before A*.
-# Use environment directories (defaults /input and /output) and exit immediately after writing.
+# I/O directories default to /input and /output. The process exits immediately once the answer file is written.
 from itertools import islice
 from os import environ, listdir, _exit
 from operator import itemgetter
